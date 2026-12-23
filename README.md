@@ -3,7 +3,19 @@
 A Kiosk Satellite plugin for Luna, our kitchen voice assistant.
 
 * **Voice skin "Luna Vánoce":** a violet glass bauble with a ring of fairy lights. The lights twinkle while Luna listens, chase each other while she thinks (with a gold star circling) and pulse while she answers. Full screen it dims the room and lets snow fall; docked it is a small card at the bottom.
-* **Screensaver "Adventní kalendář":** 24 doors, where only today's door glows from 1 to 24 December, an advent wreath that lights one more candle each Advent Sunday, a countdown to Štědrý den, and the live weather falling over it all (rain on the glass, snow, fog, storms). After Christmas it counts down to the New Year, wishes PF on 1 January and keeps the calendar up until Tři králové. From 7 January to 31 October it shows only the clock and weather; on 1 November the calendar comes back with closed doors.
+* **Screensaver "Adventní kalendář":** 24 doors, where only today's door glows from 1 to 24 December, an advent wreath that lights one more candle each Advent Sunday, a countdown to Štědrý den, and the live weather falling over it all (rain on the glass, snow, fog, storms). From 24 December the calendar gives way to the holiday scenes below. From 7 January to 31 October it shows only the clock and weather; on 1 November the calendar comes back with closed doors.
+
+  | When | What is on the screen |
+  | --- | --- |
+  | 24 December, daytime | The calendar with the last door, a countdown to the first star, and every 3 minutes the golden piglet runs by |
+  | 24 December, 16:38 | The star flies out of door 24 and all the doors turn over into a snowy village |
+  | 24 December, 18:45 | A dark room: Ježíšek is on his way |
+  | 24 December, 19:00 | The bell swings, the tree lights up and the presents appear |
+  | 24 December, 21:30 | Four walnut boats with candles |
+  | 25 December to 6 January | The village by day and by night, with the real moon. A snowman grows a little every day and from 2 January the Three Kings come closer |
+  | 31 December | Small fireworks from 18:00, the last minute in big numbers, a big show at midnight |
+
+  The four times on 24 December are at the top of `assets/advent/advent.js` (`CASY`).
 
 ## Install
 

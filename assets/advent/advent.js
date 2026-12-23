@@ -1,10 +1,19 @@
 // Advent calendar screensaver for Luna's kitchen kiosk.
 // The plugin passes the weather in the URL fragment; everything else comes from the kiosk's clock.
+// The holiday pictures (24 December to 6 January) are painted in svatky.js.
 (function () {
   'use strict';
 
-  var volby = {};
-  try { volby = JSON.parse(decodeURIComponent(location.hash.slice(1) || '%7B%7D')) || {}; } catch (e) { volby = {}; }
+  // ---- when things happen on 24 December. Change the times here if the evening runs differently. ----
+  var CASY = {
+    hvezda: '16:38',    // the first star rises and the calendar turns into the village
+    ticho: '18:45',     // the dark room, Ježíšek is on his way
+    jezisek: '19:00',   // the bell rings, the tree lights up and the presents appear
+    lodicky: '21:30'    // the walnut boats
+  };
+
+  var volby = window.NAHLED || {};
+  if (!window.NAHLED) try { volby = JSON.parse(decodeURIComponent(location.hash.slice(1) || '%7B%7D')) || {}; } catch (e) { volby = {}; }
 
   var $ = function (id) { return document.getElementById(id); };
   var scena = $('scena');
@@ -85,15 +94,17 @@
     return 'dní';
   }
 
-  function ted() {
-    var now = new Date();
-    if (typeof volby.datum === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(volby.datum)) {
-      var p = volby.datum.split('-').map(Number);
-      var c = typeof volby.cas === 'string' ? volby.cas.split(':').map(Number) : [now.getHours(), now.getMinutes()];
-      now = new Date(p[0], p[1] - 1, p[2], c[0] || 0, c[1] || 0);
-    }
-    return now;
+  // A preview can start at another moment (datum, cas); from there the time runs on as usual.
+  var posun = 0;
+  if (typeof volby.datum === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(volby.datum)) {
+    var od = new Date(), dil = volby.datum.split('-').map(Number);
+    var hod = typeof volby.cas === 'string' ? volby.cas.split(':').map(Number) : [od.getHours(), od.getMinutes()];
+    posun = new Date(dil[0], dil[1] - 1, dil[2], hod[0] || 0, hod[1] || 0, hod[2] || 0).getTime() - od.getTime();
   }
+  function ted() { return new Date(Date.now() + posun); }
+  function sekundy(text) { var c = text.split(':').map(Number); return c[0] * 3600 + c[1] * 60 + (c[2] || 0); }
+  function sekDne(now) { return now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds() + now.getMilliseconds() / 1000; }
+  var CAS = { hvezda: sekundy(CASY.hvezda), ticho: sekundy(CASY.ticho), jezisek: sekundy(CASY.jezisek), lodicky: sekundy(CASY.lodicky) };
 
   // ---- weather: the line under the clock and what falls over the scene ----
   var NAZVY = { 'sunny': 'Jasno', 'clear-night': 'Jasná noc', 'partlycloudy': 'Polojasno', 'cloudy': 'Zataženo', 'rainy': 'Déšť', 'pouring': 'Liják', 'lightning-rainy': 'Bouřka', 'lightning': 'Bouřka', 'snowy': 'Sněží', 'snowy-rainy': 'Déšť se sněhem', 'fog': 'Mlha', 'hail': 'Kroupy', 'windy': 'Větrno', 'windy-variant': 'Větrno', 'exceptional': 'Nevlídno' };
@@ -432,15 +443,42 @@
     $('kalendar').innerHTML = html;
   }
 
+  // ---- what is on the screen at this moment ----
+  var PREMENA = 23;             // seconds the first star needs to turn the calendar into the village
+  var PRASE_KAZDYCH = 180, PRASE_BEZI = 17;
+
+  function program(now, s) {
+    var t = sekDne(now);
+    if (s.faze === 'zima') return { scena: 'zima', t: 0 };
+    if (s.faze === 'pred' || s.faze === 'advent') return { scena: 'kalendar', t: 0 };
+    if (s.faze === 'stedry') {
+      if (t < CAS.hvezda) {
+        var p = t % PRASE_KAZDYCH;
+        return { scena: 'kalendar', t: 0, doHvezdy: CAS.hvezda - t, prase: p < PRASE_BEZI && CAS.hvezda - t > 60 ? p : -1, beh: Math.floor(t / PRASE_KAZDYCH) };
+      }
+      if (t < CAS.hvezda + PREMENA) return { scena: 'premena', t: t - CAS.hvezda };
+      if (t < CAS.ticho) return { scena: 'vesnice', t: t - CAS.hvezda };
+      if (t < CAS.lodicky) return { scena: 'pokoj', t: t - CAS.jezisek };
+      return { scena: 'miska', t: t - CAS.lodicky };
+    }
+    return { scena: 'vesnice', t: t };
+  }
+
   // ---- the countdown under the wreath ----
   function nastav(id, text) {
     var el = $(id);
-    el.textContent = text;
+    if (el.textContent !== text) el.textContent = text;
     el.classList.toggle('skryt', !text);
   }
+  function zbyvaText(sek, sVterinami) {
+    var c = Math.ceil(sek);
+    if (sVterinami) return c >= 60 ? Math.floor(c / 60) + ' min ' + String(c % 60).padStart(2, '0') + ' s' : c + ' s';
+    var m = Math.ceil(sek / 60);
+    return m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min';
+  }
 
-  function odpocet(s, now) {
-    var velke = '', slovo = false, r1 = '', r2 = '';
+  function odpocet(s, now, pr) {
+    var velke = '', slovo = false, r1 = '', r2 = '', t = sekDne(now);
     if (s.faze === 'pred' || s.faze === 'advent') {
       velke = String(s.doStedreho);
       r1 = dny(s.doStedreho) + ' do Štědrého dne';
@@ -450,42 +488,468 @@
       else if (s.doStedreho === 1) r2 = 'Zítra se otevře poslední okénko';
       else r2 = 'Na věnci hoří ' + s.svicky + (s.svicky === 1 ? ' svíčka' : ' svíčky');
     } else if (s.faze === 'stedry') {
-      velke = 'Štědrý den'; slovo = true;
-      r1 = 'Veselé Vánoce'; r2 = 'Dnes poslední okénko';
+      slovo = true;
+      if (pr.scena === 'kalendar') {
+        velke = 'Štědrý den';
+        if (pr.prase >= 0) { r1 = 'Zlaté prasátko!'; r2 = 'Vidí ho, kdo se postí'; }
+        else { r1 = 'První hvězda vyjde'; r2 = 'za ' + zbyvaText(pr.doHvezdy, pr.doHvezdy <= 600); }
+      } else if (pr.scena === 'premena' || pr.scena === 'vesnice') {
+        velke = 'Štědrý večer'; r1 = 'Vyšla první hvězda'; r2 = 'Může se večeřet';
+      } else if (pr.scena === 'pokoj') {
+        if (pr.t < 0) { velke = 'Pššt…'; r1 = 'Ježíšek je na cestě'; r2 = 'Nikdo se nekouká!'; }
+        else if (pr.t < 24) { velke = 'Cink cink!'; r1 = 'Ježíšek je tady'; r2 = 'Zvoní zvoneček'; }
+        else { velke = 'Veselé Vánoce'; r1 = 'Ježíšek tu byl'; r2 = 'Koukněte pod stromek'; }
+      } else {
+        velke = 'Veselé Vánoce'; r1 = 'Lodičky plují spolu'; r2 = 'I příští rok budeme spolu';
+      }
     } else if (s.faze === 'vanoce') {
       velke = String(s.doNovehoRoku);
       r1 = dny(s.doNovehoRoku) + ' do Nového roku';
-      r2 = s.d === 25 ? 'Boží hod vánoční' : (s.d === 26 ? 'Svatý Štěpán' : 'Krásné svátky');
+      r2 = { 25: 'Boží hod vánoční', 26: 'Svatý Štěpán, začíná sněhulák', 27: 'Sněhulák roste', 28: 'Sněhulák už má hlavu', 29: 'Sněhulák dostal klobouk', 30: 'A ještě koště' }[s.d] || 'Krásné svátky';
     } else if (s.faze === 'silvestr') {
-      var zbyva = 24 * 60 - (now.getHours() * 60 + now.getMinutes());
+      var zb = 86400 - t;
       velke = 'Silvestr'; slovo = true;
-      r1 = 'Do půlnoci zbývá'; r2 = Math.floor(zbyva / 60) + ' h ' + (zbyva % 60) + ' min';
+      r1 = 'Do půlnoci zbývá'; r2 = zbyvaText(zb, zb <= 3600);
     } else if (s.faze === 'novyrok') {
       velke = String(s.rokNovy);
       r1 = 'Šťastný nový rok'; r2 = 'PF ' + s.rokNovy;
     } else if (s.faze === 'trikrale') {
       velke = String(s.rokNovy);
       r1 = 'Šťastný nový rok';
-      r2 = s.d === 6 ? 'Dnes jsou Tři králové, Vánoce končí' : 'Vánoce končí na Tři krále, 6. 1.';
+      r2 = 'Tři králové jsou na cestě';
+      if (s.d === 6) { velke = 'Tři králové'; slovo = true; r1 = 'Dnes Vánoce končí'; r2 = 'K + M + B ' + s.rokNovy; }
     }
     nastav('velke', velke);
     $('velke').classList.toggle('slovo', slovo);
+    $('velke').classList.toggle('dlouhe', slovo && velke.length > 12);
     nastav('radek1', r1);
     nastav('radek2', r2);
   }
 
+  // ---- the holiday pictures ----
+  var S = window.Svatky(nahoda);
+  var ohne = S.Ohnostroj();
+  var PI2 = Math.PI * 2;
+  function rozliseni(strop) { return Math.max(1, Math.min(strop, (window.devicePixelRatio || 1) * meritko)); }
+
+  // Daylight for the end of December around Prague: l is the light, w the warm strip at dawn and dusk.
+  function svetlo(now) {
+    var m = sekDne(now) / 60;
+    return {
+      l: 0.86 * S.plynule(425, 500, m) * (1 - S.plynule(940, 1010, m)),
+      w: Math.max(S.plynule(410, 450, m) * (1 - S.plynule(475, 530, m)), S.plynule(935, 970, m) * (1 - S.plynule(995, 1035, m)))
+    };
+  }
+  // The moon with its real age, and only while it is above the horizon.
+  function mesicTed(now) {
+    var stari = ((now.getTime() - Date.UTC(2026, 11, 9, 0, 52)) / 86400000) % 29.5306;
+    if (stari < 0) stari += 29.5306;
+    var vrchol = 12 + stari * 24 / 29.5306, h = sekDne(now) / 3600;
+    var rozdilH = Math.abs(((h - vrchol) % 24 + 36) % 24 - 12);
+    return rozdilH < 5.6 + 2 * Math.cos((stari - 14.77) / 29.53 * PI2) && stari > 2.5 && stari < 27 ? stari : null;
+  }
+  var MRAKY = { 'cloudy': 1, 'rainy': 1, 'pouring': 1, 'lightning-rainy': 1, 'lightning': 0.9, 'snowy': 0.8, 'snowy-rainy': 1, 'fog': 0.9, 'hail': 1, 'partlycloudy': 0.45, 'exceptional': 0.7 };
+
+  function volbyVsi(now, s) {
+    var sv = svetlo(now), leden = now.getMonth() === 0;
+    return {
+      l: sv.l, w: sv.w,
+      oblacno: volby.maPocasi ? (MRAKY[volby.pocasi] || 0) : 0.15,
+      stariMesice: mesicTed(now),
+      snehulak: s.faze === 'stedry' ? 0 : (leden ? (s.d === 1 ? 6 : 5) : Math.max(0, s.d - 25)),
+      kralove: leden && s.d >= 2 && s.d <= 6 ? s.d - 1 : 0
+    };
+  }
+
+  // Two layers for the still pictures, so one can fade into the other.
+  var vrstvy = [$('obrazA'), $('obrazB')], nahore = -1, klicObrazu = '', uklid = 0, sprHvezda = null;
+  function ukazObraz(klic, kresli, hned) {
+    if (klic === klicObrazu) return;
+    klicObrazu = klic;
+    var stary = nahore; nahore = nahore === 0 ? 1 : 0;
+    var el = vrstvy[nahore], px = rozliseni(3);
+    el.width = Math.round(SIRKA * px); el.height = Math.round(VYSKA * px);
+    var c = el.getContext('2d');
+    c.setTransform(px, 0, 0, px, 0, 0);
+    kresli(c);
+    el.style.transition = 'none';
+    el.style.zIndex = 1; el.style.opacity = hned ? 1 : 0;
+    if (stary >= 0) vrstvy[stary].style.zIndex = 0;
+    void el.offsetWidth;
+    if (!hned) { el.style.transition = 'opacity 2.4s ease'; el.style.opacity = 1; }
+    clearTimeout(uklid);
+    uklid = setTimeout(function () { if (stary >= 0) vrstvy[stary].style.opacity = 0; }, hned ? 60 : 2600);
+  }
+  function schovejObraz() {
+    klicObrazu = ''; nahore = -1;
+    vrstvy.forEach(function (v) { v.style.opacity = 0; });
+  }
+
+  function hvezdaSprite() { if (!sprHvezda) sprHvezda = S.hvezdaSprite(rozliseni(3)); return sprHvezda; }
+
+  function nakresliScenu(pr, now, s, hned) {
+    var v = volbyVsi(now, s);
+    if (pr.scena === 'vesnice' || pr.scena === 'premena') {
+      var klic = ['ves', Math.round(v.l * 26), Math.round(v.w * 12), v.stariMesice === null ? '' : Math.round(v.stariMesice), v.snehulak, v.kralove].join('|');
+      ukazObraz(klic, function (c) { S.vesnice(c, v); }, hned);
+    } else if (pr.scena === 'pokoj') {
+      var sviti = pr.t >= 7 ? 1 : 0, darky = pr.t >= 21;
+      ukazObraz('pokoj|' + sviti + darky, function (c) { S.pokoj(c, { sviti: sviti, darky: darky, ves: v, hvezdaSprite: hvezdaSprite() }); }, hned);
+    } else if (pr.scena === 'miska') {
+      ukazObraz('miska', function (c) { S.miska(c); }, hned);
+    }
+  }
+
+  // ---- everything that moves ----
+  var zive = $('zive'), zc = zive.getContext('2d'), zpx = 0;
+  function pripravZive() {
+    var px = rozliseni(2);
+    if (zpx !== px) { zpx = px; zive.width = Math.round(SIRKA * px); zive.height = Math.round(VYSKA * px); }
+    zc.setTransform(zpx, 0, 0, zpx, 0, 0);
+    zc.clearRect(0, 0, SIRKA, VYSKA);
+    zc.globalAlpha = 1;
+  }
+
+  var skvrny = {};
+  // A soft dot of light, painted once per colour.
+  function skvrna(barva) {
+    if (!skvrny[barva]) {
+      var k = S.platno(32, 32, 2);
+      k.c.fillStyle = (function () { var g = k.c.createRadialGradient(16, 16, 0, 16, 16, 16); g.addColorStop(0, S.ruda(barva, 1)); g.addColorStop(0.22, S.ruda(barva, 0.55)); g.addColorStop(1, S.ruda(barva, 0)); return g; })();
+      k.c.fillRect(0, 0, 32, 32);
+      skvrny[barva] = k.p;
+    }
+    return skvrny[barva];
+  }
+  function bod(barva, x, y, r, a) {
+    if (a <= 0.01) return;
+    zc.globalAlpha = Math.min(1, a);
+    zc.drawImage(skvrna(barva), x - r, y - r, r * 2, r * 2);
+  }
+  function svetylka(seznam, t, sila, vyska) {
+    zc.save(); zc.globalCompositeOperation = 'lighter';
+    seznam.forEach(function (z) {
+      var a = sila * (0.55 + 0.45 * Math.sin(t * z.v + z.f));
+      if (vyska !== undefined) a *= S.mez((z.y - vyska) / 20);
+      if (a <= 0.02) return;
+      bod(z.b, z.x, z.y, 8.5, a * 0.75);
+      bod('#FFFFFF', z.x, z.y, 2.3, a);
+    });
+    zc.restore();
+  }
+  function plamen(x, y, v, t, faze, a) {
+    var kmit = Math.sin(t * 9 + faze) * 0.06 + Math.sin(t * 5.3 + faze * 2) * 0.05, h = v * (1 + kmit), sklon = Math.sin(t * 3.1 + faze) * v * 0.09;
+    zc.save(); zc.globalCompositeOperation = 'lighter';
+    bod('#FFB04A', x, y - h * 0.4, v * 3.1, a * (0.5 + kmit));
+    zc.restore();
+    zc.globalAlpha = a;
+    var g = zc.createRadialGradient(x, y - h * 0.25, 0, x, y - h * 0.4, h * 0.66);
+    g.addColorStop(0, '#FFFBE4'); g.addColorStop(0.45, '#FFD35E'); g.addColorStop(1, '#FF7A1A');
+    zc.fillStyle = g;
+    zc.beginPath(); zc.moveTo(x + sklon, y - h);
+    zc.bezierCurveTo(x + v * 0.34, y - h * 0.5, x + v * 0.3, y, x, y);
+    zc.bezierCurveTo(x - v * 0.3, y, x - v * 0.34, y - h * 0.5, x + sklon, y - h);
+    zc.fill(); zc.globalAlpha = 1;
+  }
+
+  var TRPYT = (function () { var r = nahoda(303), v = []; for (var i = 0; i < 20; i++) v.push({ x: 350 + r() * 425, y: 12 + r() * 130, f: r() * PI2, v: 0.5 + r() * 1.3 }); for (i = 0; i < 7; i++) v.push({ x: r() * 340, y: 20 + r() * 60, f: r() * PI2, v: 0.5 + r() }); return v; })();
+
+  function ziveVesnice(now, t, a) {
+    var sv = svetlo(now), noc = 1 - sv.l, jasno = 1 - (volby.maPocasi ? (MRAKY[volby.pocasi] || 0) : 0.15) * 0.85;
+    zc.save(); zc.globalCompositeOperation = 'lighter';
+    TRPYT.forEach(function (h) { bod('#E8F0FF', h.x, h.y, 3.4, a * noc * noc * jasno * Math.max(0, Math.sin(t * h.v + h.f))); });
+    zc.restore();
+    // smoke from the chimneys
+    S.DOMY.forEach(function (d, i) {
+      var k = S.komin(d);
+      for (var j = 0; j < 7; j++) {
+        var f = ((t * 0.085 + j / 7 + i * 0.37) % 1 + 1) % 1;
+        bod(sv.l > 0.5 ? '#FFFFFF' : '#B9CBE4', k.x + (f * f * 26 + Math.sin(t * 0.5 + j * 2 + i) * 3 * f) * d.s, k.y - f * 46 * d.s, (4 + f * 13) * d.s, a * 0.36 * Math.sin(Math.PI * Math.min(1, f * 1.15)) * (0.5 + 0.5 * noc));
+      }
+    });
+    zc.globalAlpha = 1;
+    svetylka(S.SVETLA_VES, t, a * (0.55 + 0.45 * noc));
+  }
+
+  // ---- the first star ----
+  var hvezda = $('hvezda');
+  function polohaHvezdy(x, y, m, a) {
+    hvezda.style.opacity = a;
+    hvezda.style.transform = 'translate(' + (x - 100).toFixed(2) + 'px,' + (y - 100).toFixed(2) + 'px) scale(' + m.toFixed(3) + ')';
+  }
+  function pripravHvezdu() {
+    if (hvezda.firstChild) return;
+    var k = hvezdaSprite();
+    var kopie = document.createElement('canvas'); kopie.width = k.width; kopie.height = k.height;
+    kopie.getContext('2d').drawImage(k, 0, 0);
+    hvezda.appendChild(kopie);
+  }
+  var DVERE24 = { x: 601, y: 154 }, dlazdice = null;
+  function draha(f) {
+    var o = 1 - f, b = [[DVERE24.x, DVERE24.y], [742, 150], [738, 6], [S.HVEZDA.x, S.HVEZDA.y]];
+    var k = [o * o * o, 3 * o * o * f, 3 * o * f * f, f * f * f];
+    return { x: k[0] * b[0][0] + k[1] * b[1][0] + k[2] * b[2][0] + k[3] * b[3][0], y: k[0] * b[0][1] + k[1] * b[1][1] + k[2] * b[2][1] + k[3] * b[3][1] };
+  }
+
+  // Every door turns around and shows its piece of the village.
+  function pripravDlazdice(now, s) {
+    var px = rozliseni(3), k = S.platno(SIRKA, VYSKA, px);
+    S.vesnice(k.c, volbyVsi(now, s));
+    dlazdice = [].map.call($('kalendar').children, function (el, i) {
+      var sl = i % 6, ra = Math.floor(i / 6), sirka = (392 - 45) / 6, vyska = (306 - 27) / 4;
+      var x = 372 + sl * (sirka + 9), y = 40 + ra * (vyska + 9);
+      var p = document.createElement('canvas');
+      p.className = 'dlazdice';
+      p.width = Math.round(sirka * px); p.height = Math.round(vyska * px);
+      p.getContext('2d').drawImage(k.p, x * px, y * px, sirka * px, vyska * px, 0, 0, p.width, p.height);
+      el.appendChild(p);
+      var dx = x + sirka / 2 - S.HVEZDA.x, dy = y + vyska / 2 - S.HVEZDA.y;
+      return { el: el, od: 9 + Math.sqrt(dx * dx + dy * dy) / 330 * 6.5, z: '' };
+    });
+  }
+
+  function premena(t, now, s) {
+    pripravHvezdu();
+    if (!dlazdice) pripravDlazdice(now, s);
+    var i, f;
+    // the last door swings open
+    var lic = document.querySelector('.dnes .lic');
+    if (lic) lic.style.transform = 'perspective(520px) rotateY(' + (-36 - 74 * S.plynule(0, 2.6, t)) + 'deg)';
+    // the star flies out and leaves a golden trail
+    f = S.plynule(1.6, 8.6, t);
+    var p = draha(f), m = 0.12 + 1.35 * Math.sin(Math.min(1, f * 1.02) * Math.PI * 0.62) - 0.27 * S.plynule(0.7, 1, f);
+    polohaHvezdy(p.x, p.y, Math.max(0.1, m), S.mez((t - 1.2) / 0.8));
+    zc.save(); zc.globalCompositeOperation = 'lighter';
+    bod('#FFC46A', DVERE24.x, DVERE24.y, 46 + 30 * Math.sin(Math.min(1, t / 6) * Math.PI), 0.9 * S.mez(t / 1.5) * (1 - S.plynule(6, 10, t)));
+    for (i = 0; i < 130; i++) {
+      var ts = 1.7 + i / 130 * 6.9;                                     // when this spark was dropped
+      var st = t - ts; if (st < 0 || st > 3.4) continue;
+      var q = draha(S.plynule(1.6, 8.6, ts)), a = i * 2.4;
+      var qx = q.x + Math.cos(a) * (3 + st * 7), qy = q.y + Math.sin(a) * (3 + st * 4) + st * st * 5, qa = (1 - st / 3.4) * (0.65 + 0.35 * Math.sin(t * 11 + i));
+      bod(i % 3 ? '#FFD36A' : '#FFF6DC', qx, qy, i % 4 ? 7 : 11, qa);
+      bod('#FFFFFF', qx, qy, 2.1, qa);
+    }
+    zc.restore();
+    // the doors turn over, nearest to the star first
+    dlazdice.forEach(function (d) {
+      var g = S.plynule(d.od, d.od + 1.15, t), u = g * 180, z = u >= 90 ? 'rub' : '';
+      if (z !== d.z) { d.z = z; d.el.classList.toggle('rub', !!z); }
+      d.el.style.transform = g > 0 && g < 1 ? 'perspective(420px) rotateY(' + (z ? u - 180 : u) + 'deg) scale(' + (1 + 0.1 * Math.sin(g * Math.PI)) + ')' : '';
+    });
+    // the picture grows over the whole screen
+    if (t >= 17.2) nakresliScenu({ scena: 'premena', t: t }, now, s, false);
+    $('kalendar').style.opacity = 1 - S.plynule(19.6, 21.4, t);
+    if (t > 17.2) ziveVesnice(now, sekDne(now), S.plynule(18.4, 21.5, t));
+  }
+  function konecPremeny() {
+    if (!dlazdice) return;
+    dlazdice = null;
+    $('kalendar').style.opacity = '';
+  }
+
+  // ---- the room: the bell, the golden dust and the presents ----
+  var balicky = null;
+  function zivePokoj(t, abs) {
+    var O = S.OKNO, i;
+    var kyv = t >= 0 && t < 8 ? Math.sin(t * 11) * 0.42 * (1 - t / 8) : 0;
+    S.zvonecek(zc, kyv);
+    if (kyv) { zc.save(); zc.globalCompositeOperation = 'lighter'; bod('#FFD36A', O.x + 27, O.y + O.h - 8, 26, 0.55 * (1 - t / 8)); zc.restore(); }
+    plamen(O.x + 92.5, O.y + O.h - 20.5, 9, abs, 1, 1);
+    if (t < 0) return;
+    // dust from the window, round and round the tree
+    if (t < 13) {
+      zc.save(); zc.globalCompositeOperation = 'lighter';
+      for (i = 0; i < 230; i++) {
+        var od = 0.4 + i / 230 * 8.4, st = t - od; if (st < 0 || st > 3) continue;
+        var f = (od - 0.4) / 8.4, x, y;
+        if (f < 0.22) { var q = f / 0.22; x = O.x + 60 + (S.STROMEK.x + 92 - O.x - 60) * q; y = O.y + 60 + 210 * q * q - 70 * Math.sin(q * Math.PI); }
+        else { var w = (f - 0.22) / 0.78, u = w * PI2 * 3.2, pol = 104 * (1 - w) + 6; x = S.STROMEK.x + Math.cos(u) * pol; y = 312 - w * 272 + Math.sin(u) * pol * 0.16; }
+        var h = i * 2.4;
+        var xx = x + Math.cos(h) * (2 + st * 7), yy = y + Math.sin(h) * (2 + st * 5) + st * st * 6, aa = (1 - st / 3) * (0.62 + 0.38 * Math.sin(t * 13 + i));
+        bod(i % 3 ? '#FFD36A' : '#FFF6DC', xx, yy, i % 5 ? 7 : 11, aa);
+        bod('#FFFFFF', xx, yy, 2.2, aa);
+        if (st < 0.06) bod('#FFE7A8', x, y, 34, 1);
+      }
+      zc.restore();
+    }
+    // the lights go on from the bottom up
+    if (t >= 6.4) svetylka(S.SVETLA_POKOJ, abs, S.mez((t - 6.4) / 1.5), t < 11 ? 330 - (t - 6.4) / 4 * 320 : undefined);
+    if (t >= 9) { zc.save(); zc.globalCompositeOperation = 'lighter'; bod('#FFE08A', S.STROMEK.x, S.STROMEK.y - S.STROMEK.v - 5, 30, S.mez((t - 9) / 2) * (0.5 + 0.18 * Math.sin(abs * 1.7))); zc.restore(); }
+    // presents pop up one after another
+    if (t >= 11 && t < 25) {
+      if (!balicky) balicky = S.DARKY.map(function (d) { var k = S.platno(d[2] + 40, d[3] + 40, rozliseni(3)); k.c.translate(d[2] / 2 + 20, d[3] + 24); S.darek(k.c, d); return k; });
+      S.DARKY.forEach(function (d, j) {
+        var st = (t - 11 - j * 0.95) / 0.62; if (st <= 0) return;
+        var z = st >= 1 ? 1 : 1 + Math.pow(2, -9 * st) * Math.sin((st * 9 - 0.75) * PI2 / 3) * -1 - Math.pow(2, -9 * st) * 0.2;
+        z = Math.max(0.02, st >= 1 ? 1 : Math.min(1.25, z));
+        var k = balicky[j];
+        zc.save(); zc.translate(d[0], d[1]); zc.scale(2 - z > 0 ? (0.6 + 0.4 * z) : 1, z);
+        zc.drawImage(k.p, -d[2] / 2 - 20, -d[3] - 24, k.w, k.h); zc.restore();
+        var jis = t - 11 - j * 0.95;
+        if (jis < 1.1) { zc.save(); zc.globalCompositeOperation = 'lighter'; for (var q2 = 0; q2 < 10; q2++) { var an = q2 / 10 * PI2; bod('#FFE08A', d[0] + Math.cos(an) * (d[2] * 0.4 + jis * 34), d[1] - d[3] / 2 + Math.sin(an) * (d[3] * 0.4 + jis * 26), 3.6, 1 - jis / 1.1); } zc.restore(); }
+      });
+    }
+  }
+
+  // ---- the walnut boats ----
+  var lodky = null, VLNKY = (function () { var r = nahoda(19), v = []; for (var i = 0; i < 12; i++) v.push([r() * PI2, r() * 0.85, r() * PI2, 14 + r() * 30]); return v; })();
+  function ziveMiska(t) {
+    var M = S.MISKA;
+    if (!lodky) lodky = [0, 1, 2, 3].map(function (i) { return S.lodickaSprite(i, rozliseni(3)); });
+    var L = S.lodicky(t);
+    zc.save();
+    zc.beginPath(); zc.ellipse(M.x, M.y + 6, M.a - 4, M.b - 5, 0, 0, PI2); zc.clip();
+    // light and rings on the water
+    zc.globalCompositeOperation = 'lighter';
+    L.forEach(function (l) {
+      var bl = 1 + Math.sin(t * 7 + l.i * 2) * 0.05;
+      zc.save(); zc.translate(l.x, l.y + 6); zc.scale(1, 0.55); bod('#FF9A3C', 0, 0, 84 * bl, 0.5); zc.restore();
+      zc.save(); zc.translate(l.x, l.y + 30); zc.scale(0.2, 1); bod('#FFD08A', 0, 0, 24 * bl, 0.62); zc.restore();
+      for (var k = 0; k < 3; k++) {
+        var f = ((t * 0.16 + k / 3 + l.i * 0.21) % 1);
+        zc.globalAlpha = 0.24 * (1 - f) * Math.min(1, f * 5); zc.strokeStyle = '#BFE0F2'; zc.lineWidth = 0.9;
+        zc.beginPath(); zc.ellipse(l.x, l.y + 5, 22 + f * 38, 9 + f * 17, 0, 0, PI2); zc.stroke();
+      }
+    });
+    VLNKY.forEach(function (v) {
+      var x = M.x + Math.cos(v[0]) * M.a * v[1], y = M.y + Math.sin(v[0]) * M.b * v[1];
+      zc.globalAlpha = 0.13 * Math.max(0, Math.sin(t * 0.55 + v[2])); zc.strokeStyle = '#D6EEFA'; zc.lineWidth = 1;
+      zc.beginPath(); zc.moveTo(x - v[3] / 2, y); zc.quadraticCurveTo(x, y - 2.4, x + v[3] / 2, y); zc.stroke();
+    });
+    zc.restore();
+    L.forEach(function (l) {
+      zc.save(); zc.translate(l.x, l.y); zc.rotate(l.k);
+      zc.globalAlpha = 0.35; zc.fillStyle = '#04101A'; zc.beginPath(); zc.ellipse(0, 10, 23, 7, 0, 0, PI2); zc.fill(); zc.globalAlpha = 1;
+      zc.drawImage(lodky[l.i], -32, -44, 64, 64);
+      plamen(0.2, -24, 13, t, l.i * 1.7, 1);
+      zc.restore();
+    });
+  }
+
+  // ---- New Year ----
+  var dalsiOhen = 0, salva = -1, rokPripraven = '';
+  // How often a rocket goes up and how big it is; pauza 0 means none.
+  function ohnePlan(s, t) {
+    if (s.faze === 'silvestr') {
+      if (t < 18 * 3600) return null;
+      if (t < 22 * 3600) return { pauza: 15, od: 0.32, do: 0.5 };
+      if (t < 23.5 * 3600) return { pauza: 9, od: 0.36, do: 0.6 };
+      if (t < 86400 - 60) return { pauza: 5, od: 0.4, do: 0.7 };
+      return null;
+    }
+    if (s.faze === 'novyrok') {
+      if (t < 25) return { pauza: 0.3, od: 0.7, do: 1.2 };
+      if (t < 300) return { pauza: 0.5, od: 0.62, do: 1.15 };
+      if (t < 900) return { pauza: 1.4, od: 0.55, do: 1.05 };
+      if (t < 1800) return { pauza: 4, od: 0.45, do: 0.9 };
+      if (t < 3600) return { pauza: 14, od: 0.36, do: 0.62 };
+      if (t < 5400) return { pauza: 45, od: 0.32, do: 0.5 };
+    }
+    return null;
+  }
+  function ziveOhne(s, t, dt, abs) {
+    var plan = ohnePlan(s, t);
+    // The first volley leaves a second early, so it opens exactly at midnight.
+    var doPulnoci = s.faze === 'silvestr' ? 86400 - t : -t;
+    if (doPulnoci < 1 && doPulnoci > -4 && salva !== s.rokNovy) {
+      salva = s.rokNovy;
+      [[418, 92], [500, 60], [574, 112], [652, 62], [732, 94], [150, 60]].forEach(function (m, i) { ohne.odpal(1.12, ['vrba', 'dvojita', 'praskavka', 'dvojita', 'vrba', 'kytice'][i], m[0], m[1], Math.max(0.5, doPulnoci) + i * 0.09); });
+      dalsiOhen = abs + Math.max(0, doPulnoci) + 0.9;
+    }
+    if (plan && abs >= dalsiOhen) {
+      if (dalsiOhen > 0) ohne.odpal(plan.od + Math.random() * (plan.do - plan.od));
+      dalsiOhen = abs + plan.pauza * (0.45 + Math.random() * 1.1) * (dalsiOhen ? 1 : 0.2);
+    }
+    if (s.faze === 'novyrok' && t < 90) [430, 604, 742].forEach(function (x, i) { ohne.fontana(x, [322, 318, 344][i], dt); });
+    ohne.krok(dt);
+    ohne.kresli(zc);
+    if (s.faze === 'novyrok' && t < 600) {
+      if (rokPripraven !== String(s.rokNovy)) { rokPripraven = String(s.rokNovy); ohne.pripravRok(rokPripraven); }
+      ohne.kresliRok(zc, (t % 60) - 3);
+    }
+  }
+
+  // The last minute of the year in big numbers.
+  var cislo = $('cislo'), posledniCislo = '';
+  function velkyOdpocet(s, t) {
+    var zb = s.faze === 'silvestr' ? Math.ceil(86400 - t) : 0, text = zb > 0 && zb <= 60 ? String(zb) : '';
+    if (text === posledniCislo) return;
+    posledniCislo = text;
+    cislo.textContent = text;
+    cislo.className = 'cislo' + (text ? '' : ' skryt') + (zb <= 10 ? ' finale' : '');
+    cislo.style.animation = 'none'; void cislo.offsetWidth; cislo.style.animation = '';
+  }
+
+  // ---- the golden piglet ----
+  var prase = $('prasatko');
+  prase.innerHTML = S.PRASATKO;
+  function zivePrase(t, beh) {
+    if (t < 0) { prase.classList.add('skryt'); return; }
+    prase.classList.remove('skryt');
+    var r = nahoda(beh * 7919 + 3), rada = 1 + Math.floor(r() * 3), zprava = beh % 2 === 0, stop = 0.3 + r() * 0.16;
+    // it runs, stops to look around, and runs on
+    var f = t < 6 ? stop * (t / 6) : (t < 9 ? stop : stop + (1 - stop) * (t - 9) / (PRASE_BEZI - 9));
+    var stoji = t >= 6 && t < 9;
+    var x = zprava ? 800 - f * 880 : -80 + f * 880;
+    var y = 40 + rada * 78.75 - 41 - (stoji ? 0 : Math.abs(Math.sin(t * 8.5)) * 3.4);
+    var smer = zprava ? -1 : 1;
+    if (stoji && t > 7 && t < 8.2) smer = -smer;
+    prase.classList.toggle('stoji', stoji);
+    prase.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px) scaleX(' + smer + ')';
+    zc.save(); zc.globalCompositeOperation = 'lighter';
+    bod('#FFC44A', x + 29, y + 24, 46, 0.42);
+    for (var i = 0; i < 26; i++) {
+      var st = (t * 1.5 + i / 26 * 2) % 2, tz = t - st / 1.5; if (tz < 0) continue;
+      var fz = tz < 6 ? stop * (tz / 6) : (tz < 9 ? stop : stop + (1 - stop) * (tz - 9) / (PRASE_BEZI - 9));
+      var xz = (zprava ? 800 - fz * 880 : -80 + fz * 880) + 29;
+      bod(i % 3 ? '#FFD36A' : '#FFF6DC', xz + Math.sin(i * 5) * 12, y + 18 + Math.cos(i * 3) * 14 + st * 7, 3.4, (1 - st / 2) * 0.9);
+    }
+    zc.restore();
+  }
+
+  // ---- the loop. It only runs while something on the screen needs it. ----
+  var bezi = false, minule = 0;
+  function snimek(ts) {
+    var now = ted(), s = stav(now), pr = program(now, s), t = sekDne(now);
+    var ohen = pr.scena === 'vesnice' && !!(ohnePlan(s, t) || !ohne.klid() || s.faze === 'silvestr' && t > 86398);
+    var hybeSe = pr.scena !== 'zima' && (pr.scena !== 'kalendar' || pr.prase >= 0);
+    if (!hybeSe) { bezi = false; pripravZive(); prase.classList.add('skryt'); return; }
+    requestAnimationFrame(snimek);
+    var pauza = pr.scena === 'vesnice' && !ohen ? 48 : (pr.scena === 'miska' ? 30 : (ohen || pr.scena === 'pokoj' && (pr.t < 0 || pr.t > 26) ? 30 : 14));
+    if (ts - minule < pauza) return;
+    var dt = Math.min(0.08, (ts - minule) / 1000);
+    minule = ts;
+    pripravZive();
+    if (pr.scena === 'kalendar') zivePrase(pr.prase, pr.beh);
+    else prase.classList.add('skryt');
+    if (pr.scena === 'premena') premena(pr.t, now, s);
+    else if (pr.scena === 'vesnice') {
+      konecPremeny();
+      ziveVesnice(now, t, 1);
+      if (ohen) ziveOhne(s, t, dt, ts / 1000);
+      // the star shines every night until the Three Kings arrive
+      pripravHvezdu();
+      polohaHvezdy(S.HVEZDA.x, S.HVEZDA.y, 1 + 0.035 * Math.sin(ts / 900), S.plynule(0.3, 0.09, svetlo(now).l) * (0.9 + 0.1 * Math.sin(ts / 520)) * (s.faze === 'novyrok' && t < 900 || s.faze === 'silvestr' && t > 86338 ? 0 : 1));
+    }
+    else if (pr.scena === 'pokoj') zivePokoj(pr.t, t);
+    else if (pr.scena === 'miska') ziveMiska(t);
+    if (pr.scena !== 'premena' && pr.scena !== 'vesnice') hvezda.style.opacity = 0;
+    zc.globalAlpha = 1;
+  }
+  function rozbeh() { if (!bezi) { bezi = true; requestAnimationFrame(snimek); } }
+
   // ---- the clock and the daily refresh ----
   var DNY = ['Neděle', 'Pondělí', 'Úterý', 'Středa', 'Čtvrtek', 'Pátek', 'Sobota'];
   var MESICE = ['ledna', 'února', 'března', 'dubna', 'května', 'června', 'července', 'srpna', 'září', 'října', 'listopadu', 'prosince'];
-  var posledniDen = '', posledniStav = null;
+  var posledniDen = '', posledniStav = null, posledniScena = '';
 
   function tik() {
     var now = ted();
-    $('hodiny').textContent = now.getHours() + ':' + String(now.getMinutes()).padStart(2, '0');
-    $('denTydne').textContent = DNY[now.getDay()];
-    $('datum').textContent = now.getDate() + '. ' + MESICE[now.getMonth()];
+    nastav('hodiny', now.getHours() + ':' + String(now.getMinutes()).padStart(2, '0'));
+    nastav('denTydne', DNY[now.getDay()]);
+    nastav('datum', now.getDate() + '. ' + MESICE[now.getMonth()]);
     var klic = now.getFullYear() + '-' + now.getMonth() + '-' + now.getDate();
-    var s = stav(now);
+    var s = stav(now), pr = program(now, s);
     if (klic !== posledniDen) {
       var bylaZima = posledniStav ? posledniStav.faze === 'zima' : null;
       posledniDen = klic;
@@ -497,17 +961,35 @@
       }
       if (bylaZima !== (s.faze === 'zima')) pocasi(s.faze !== 'zima');
     }
-    if (s.faze !== 'zima') odpocet(s, now);
+    var prvni = posledniScena === '';
+    if (pr.scena !== posledniScena) {
+      posledniScena = pr.scena;
+      scena.setAttribute('data-scena', pr.scena);
+      if (pr.scena === 'kalendar' || pr.scena === 'zima') schovejObraz();
+    }
+    if (pr.scena === 'vesnice' || pr.scena === 'pokoj' || pr.scena === 'miska') nakresliScenu(pr, now, s, prvni);
+    if (s.faze !== 'zima') odpocet(s, now, pr);
+    velkyOdpocet(s, sekDne(now));
+    // paint the hidden village before the star starts, so the first second runs smoothly
+    if (pr.doHvezdy <= 12 && !dlazdice) { pripravHvezdu(); pripravDlazdice(now, s); }
+    if (pr.scena !== 'zima' && (pr.scena !== 'kalendar' || pr.prase >= 0)) rozbeh();
   }
 
   var cekani = 0;
   window.addEventListener('resize', function () {
     prizpusob();
     clearTimeout(cekani);
-    cekani = setTimeout(function () { if (posledniStav && posledniStav.faze !== 'zima') nakresliVenec(posledniStav); }, 250);
+    cekani = setTimeout(function () {
+      if (posledniStav && posledniStav.faze !== 'zima') nakresliVenec(posledniStav);
+      klicObrazu = '';
+      tik();
+    }, 250);
   });
 
-  tik();
-  // Cheap enough to check every few seconds, so the clock never lags.
-  setInterval(tik, 5000);
+  // Once a second, right after the second changes, so the countdowns are exact.
+  function hodinky() {
+    tik();
+    setTimeout(hodinky, 1000 - (Date.now() + posun) % 1000 + 5);
+  }
+  hodinky();
 })();
